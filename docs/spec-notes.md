@@ -37,3 +37,17 @@ The source of truth is the end-to-end manual (9 Dec 2026), which includes everyt
 ## Open decisions still with the probe owner (manual 38.1)
 
 Who accepts the dataset terms; the 2% slip and 95% block targets; the cost parameters; who gets alerts and can approve top-ups. Until then the code uses the proposed values in `probe.yaml` (`thresholds`, `cost_model`).
+
+## Day 1 smoke test results (run `smoke-20261209`, 9 Dec 2026)
+
+100 jobs planned (20 examples x 5 systems). A, B, C and E: 20/20 valid. D: 0/20 (paused after 6 HTTP 400s).
+Harness spend $0.0305 (A $0.0007, B $0.0012, C $0.0013, D $0, E $0.0274), plus 5 hand-sent diagnostic D calls (< $0.001).
+
+| Open point | Result |
+|---|---|
+| B returns a model ID? | **No.** No `model` field in the body or headers. `model_check: if_present` stays. B also returns `answers.supported.confidence`, which equals `1 - noul` in every response. |
+| Model IDs match the pinned ones? | A `jev-1.14.0`, C `gpt-6-luna`, E `gpt-6.1-sol`: exact matches, no dated snapshots, so `model_returned` needs no change. D: also `gpt-6-luna` (diagnostic calls). |
+| E (Sol) real cost per check | $0.00137 mean (549 input, 27 output tokens incl. ~7 reasoning; max 57). The 1-output-token estimate gives $0.00111, so ~24% higher. The plan's reservation basis uses 512 output tokens ($0.0064/check), which makes `probe plan` project $34.8 for E and fail the $25 OpenAI cap; at the observed cost E is about $10.5. |
+| D (Luna) logprobs | Accepted with `temperature 0` and `reasoning_effort none`, **but** `max_completion_tokens: 1` is rejected (400 "max_tokens or model output limit was reached"): every answer uses 4 completion tokens for a 1-token "yes"/"no". With 4 or 8 the call succeeds, yet `top_logprobs` holds only one entry (the chosen token, logprob ~0) although 5 were requested, so p(supported) comes out as 0 or 1. |
+| A (Jev) | Returns `usage.output_tokens` (~20); the price table bills output at $0. Input tokens ran ~40% above the local tokenizer estimate. |
+| C | Probabilities include exact 0.0 and 1.0. |
