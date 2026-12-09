@@ -336,7 +336,7 @@ class Runner:
                  self.cfg.system(s)["model"], parsed.model_id_returned, job["request_sha256"], e["response_sha256"],
                  e["raw_path"], e["raw_sha256"], archive.get("vendor_request_id"), e["input_tokens"], e["output_tokens"],
                  e["cached_tokens"], e["cost_usd"], 0.0, int(self.examples[job["claim_id"]]["truncated"]),
-                 self.cfg.vendor(self.cfg.vendor_of(s))["key_alias"], st["paused_ever"], int(stale), job["cache_key"],
+                 self.active_key(self.cfg.vendor_of(s))["key_alias"], st["paused_ever"], int(stale), job["cache_key"],
                  e["origin_run_id"], e["origin_attempt_id"], e["t_received"], job["job_id"], json.dumps(parsed.flags), iso_ms()),
             )
             con.execute("INSERT OR REPLACE INTO parses VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -381,9 +381,36 @@ class Runner:
                                      breaker_state="closed" if reason != "breaker" else st["breaker_state"])
             spent = self.ledger.spent(self.cfg.vendor_of(s))
             self.logs.event("system_paused", level="warning", system=s, reason=reason, detail=detail,
-                            key_alias=self.cfg.vendor(self.cfg.vendor_of(s))["key_alias"])
+                            key_alias=self.active_key(self.cfg.vendor_of(s))["key_alias"])
             self.logs.alert(f"paused:{s}:{reason}", f"system {s} paused ({reason}): {detail}. "
                             f"Vendor spend so far ${spent['committed']:.4f}")
+
+    # ------------------------------------------------------------------ API keys
+    def active_key(self, v: str) -> dict:
+        keys = self.cfg.vendor_keys(v)
+        return keys[min(int(self.state.meta(f"key_index:{v}", 0) or 0), len(keys) - 1)]
+
+    def switch_key(self, v: str, attempt_id: str, detail: str) -> bool:
+        """On exhausted quota, move the vendor to its next configured key that is set in the environment.
+        Returns True if a key is now in use that differs from the one the failing attempt used."""
+        keys = self.cfg.vendor_keys(v)
+        row = self.state.one("SELECT key_alias FROM attempts WHERE attempt_id=?", (attempt_id,))
+        used = row[0] if row else None
+        cur = min(int(self.state.meta(f"key_index:{v}", 0) or 0), len(keys) - 1)
+        if used and used != keys[cur]["key_alias"]:
+            return True  # another in-flight attempt already switched keys
+        for j in range(cur + 1, len(keys)):
+            if os.environ.get(keys[j]["key_env"]):
+                with self.state.tx():
+                    self.state.set_meta(f"key_index:{v}", j)
+                old, new = keys[cur]["key_alias"], keys[j]["key_alias"]
+                spent = self.ledger.spent(v)
+                self.logs.event("key_switched", level="warning", vendor=v, from_alias=old, to_alias=new, detail=detail)
+                self.logs.deviation(f"vendor {v}: quota exhausted on key {old}; switched to fallback key {new} "
+                                    f"(vendor spend so far ${spent['committed']:.4f})", "automatic key fallback", "runner")
+                self.logs.alert(f"key_switched:{v}:{new}", f"{v} key {old} ran out of quota; now using {new}")
+                return True
+        return False
 
     def resume(self, s: str, who: str, why: str) -> None:
         st = self.state.system_state(s)
@@ -394,7 +421,7 @@ class Runner:
         self.state.update_system(s, paused=0, reason=None, since=None, detail=None, check_pending=1,
                                  breaker_state="closed", consecutive_transport=0, consecutive_bad_request=0)
         self.window_outcomes[s].clear()
-        alias = self.cfg.vendor(self.cfg.vendor_of(s))["key_alias"]
+        alias = self.active_key(self.cfg.vendor_of(s))["key_alias"]
         self.logs.event("system_resumed", system=s, after_s=round(length), reason_was=st["reason"], key_alias=alias)
         if length > 900 or st["reason"] in ("quota_exhausted", "auth", "model_changed", "harness_budget", "projection"):
             self.logs.deviation(f"system {s} paused {round(length / 60, 1)} min ({st['reason']}: {st['detail']}); "
@@ -478,6 +505,7 @@ class Runner:
         if req.request_sha256 != job["request_sha256"]:
             raise DriftError(f"job {job['job_id']}: request hash differs from plan")
         self.ledger.reserve(attempt_id, self.run_id, vendor, s, job["phase"], est)
+        key = self.active_key(vendor)
         now_iso = iso_ms()
         with self.state.tx() as con:
             con.execute(
@@ -486,7 +514,7 @@ class Runner:
                 "VALUES (?,?,?,?,?,?,?,?,'live','sending',?,?,?,?,?,?,?,?,?,?,?,?)",
                 (attempt_id, job["job_id"], attempt_no, job["claim_id"], s, job["phase"], job["wording"], job["run"],
                  self.host, self.pid, self.boot, req.model, req.request_sha256, est, int(ex["truncated"]),
-                 cfg.vendor(vendor)["key_alias"], st["paused_ever"], job["cache_key"], trace, now_iso))
+                 key["key_alias"], st["paused_ever"], job["cache_key"], trace, now_iso))
             con.execute("UPDATE jobs SET attempts=attempts+1, first_sent_at=COALESCE(first_sent_at, ?), lease_until=? "
                         "WHERE job_id=?", (time.time(), time.time() + self.r["lease_s"], job["job_id"]))
         self.logs.span(trace, "lease", t_lease, time.time(), attempt_id=attempt_id, budget_gate="ok", estimate_usd=est)
@@ -494,7 +522,7 @@ class Runner:
                         attempt_no=attempt_no)
         t_send = time.time()
         try:
-            exch = await asyncio.wait_for(send(self.client, cfg, req), timeout=self.r["watchdog_s"])
+            exch = await asyncio.wait_for(send(self.client, cfg, req, key_env=key["key_env"]), timeout=self.r["watchdog_s"])
         except asyncio.TimeoutError:
             from ..adapters import Exchange
             exch = Exchange(url=cfg.endpoint_base(s) + req.path, request_headers={}, body_bytes=req.body_bytes,
@@ -580,6 +608,8 @@ class Runner:
                 new_state = "leased"
             else:
                 new_state, tries, cycles, nxt = "retry_wait", 0, cycles + 1, now + rc["retry_wait_s"]
+        elif cls == "quota_exhausted" and self.switch_key(vendor, attempt_id, (reason or "")[:200]):
+            new_state, tries = "planned", 0   # sent again with the next key; no pause
         elif cls in ("quota_exhausted", "auth"):
             new_state, tries = "planned", 0
             pause_targets, pause_reason = cfg.systems_of_vendor(vendor), cls

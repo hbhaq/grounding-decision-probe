@@ -12,7 +12,8 @@ MOCK_FAULTS (re-read on change). Each 2xx ("billed") response is appended to
 MOCK_BILL_LOG with fsync, so tests can count billed calls exactly.
 
 Fault rule fields: path (prefix), model, kind, every (n), prob, after (billed calls
-of this path before the fault starts), retry_after, until (stop after n faults).
+of this path before the fault starts), retry_after, until (stop after n faults),
+auth (fault only when the Authorization header contains this text).
 kinds: 429, quota, 500, slow, hang, malformed, wrong_model, refusal, 400, 401.
 """
 
@@ -73,11 +74,13 @@ def _bill(path: str, raw: bytes):
                 os.close(fd)
 
 
-def _pick_fault(path: str, model: str | None, raw: bytes):
+def _pick_fault(path: str, model: str | None, raw: bytes, auth: str = ""):
     with _lock:
         _load_faults()
         for i, r in enumerate(_state["faults"]):
             if "path" in r and not path.startswith(r["path"]):
+                continue
+            if "auth" in r and r["auth"] not in auth:
                 continue
             if "model" in r and r["model"] != model:
                 continue
@@ -183,7 +186,8 @@ async def app(scope, receive, send):
         await reply(400, {"error": {"message": "invalid json"}})
         return
     await asyncio.sleep(float(os.environ.get("MOCK_LATENCY_MS", "2")) / 1000)
-    fault = _pick_fault(path, body.get("model"), raw)
+    auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
+    fault = _pick_fault(path, body.get("model"), raw, auth)
     kind = fault["kind"] if fault else None
     if kind == "429":
         await reply(429, {"error": {"message": "Rate limit reached", "type": "rate_limit_error", "code": "rate_limit_exceeded"}},

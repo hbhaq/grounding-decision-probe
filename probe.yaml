@@ -40,7 +40,9 @@ dataset:
 vendors:
   typesafe: {key_env: JEV_API_KEY,    key_alias: typesafe-probe-1, cap_usd: 2.0}
   google:   {key_env: GEMINI_API_KEY, key_alias: google-probe-1,   cap_usd: 3.0}
-  openai:   {key_env: OPENAI_API_KEY, key_alias: openai-probe-1,   cap_usd: 25.0}
+  openai:   {key_env: OPENAI_API_KEY, key_alias: openai-probe-1,   cap_usd: 25.0,
+             # used in order when a key returns exhausted quota; optional, skipped if not set
+             fallback_keys: [{key_env: OPENAI_API_KEY_2, key_alias: openai-probe-2}]}
 total_cap_usd: 30.0
 budget_alert_fractions: [0.5, 0.8, 0.95, 1.0]
 

@@ -69,6 +69,11 @@ class Config:
     def vendor(self, v: str) -> dict:
         return self.raw["vendors"][v]
 
+    def vendor_keys(self, v: str) -> list[dict]:
+        """Primary key first, then fallback keys in order (used when one runs out of credit)."""
+        vc = self.vendor(v)
+        return [{"key_env": vc["key_env"], "key_alias": vc["key_alias"]}] + list(vc.get("fallback_keys") or [])
+
     def systems_of_vendor(self, v: str) -> list[str]:
         return [s for s in SYSTEMS if s in self.systems and self.vendor_of(s) == v]
 

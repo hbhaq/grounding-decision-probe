@@ -403,3 +403,26 @@ def test_full_plan_dry_run_against_mock(tmp_path, mock):
         assert last_main <= first_lat
     print(f"24,100 jobs in {time.time() - t0:.0f} s")
     assert probe(cfg, "verify", "--run-id", "full").returncode != 2
+
+
+# --------------------------------------------------------------------------- fallback API key
+def test_quota_switches_to_fallback_key(home, mock, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "key-one-not-real")
+    monkeypatch.setenv("OPENAI_API_KEY_2", "key-two-not-real")
+    cfg = setup(home, ONLY_MAIN)
+    mock.set_faults([{"path": "/v1/", "auth": "key-one", "kind": "quota", "after": 10}])
+    run(cfg)  # finishes without pausing
+    con = db(home)
+    assert con.execute("SELECT COUNT(*) FROM jobs WHERE state!='succeeded'").fetchone()[0] == 0
+    assert_exactly_once(con)
+    st = con.execute("SELECT COUNT(*) FROM system_state WHERE paused_ever=1").fetchone()[0]
+    assert st == 0
+    aliases = {r[0] for r in con.execute("SELECT DISTINCT key_alias FROM attempts WHERE system IN ('C','D','E')")}
+    assert aliases == {"openai-probe-1", "openai-probe-2"}
+    # every quota failure was on the first key; nothing failed on the second
+    bad = con.execute("SELECT DISTINCT key_alias FROM attempts WHERE error_class='quota_exhausted'").fetchall()
+    assert [r[0] for r in bad] == ["openai-probe-1"]
+    events = [json.loads(l) for l in (home / "runs/r1/events.jsonl").read_text().splitlines()]
+    sw = [e for e in events if e.get("event") == "key_switched"]
+    assert len(sw) == 1 and sw[0]["fields"]["to_alias"] == "openai-probe-2"
+    assert "fallback key openai-probe-2" in (home / "runs/r1/deviations.md").read_text()

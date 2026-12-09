@@ -103,9 +103,9 @@ def build_request(cfg: Config, system: str, doc: str, claim: str, wording: str) 
 
 
 # --------------------------------------------------------------------------- auth + send
-def auth_headers(cfg: Config, system: str) -> dict:
+def auth_headers(cfg: Config, system: str, key_env: str | None = None) -> dict:
     v = cfg.vendor_of(system)
-    key = os.environ.get(cfg.vendor(v)["key_env"], "")
+    key = os.environ.get(key_env or cfg.vendor(v)["key_env"], "")
     if v == "google":
         return {"x-goog-api-key": key}
     return {"Authorization": f"Bearer {key}"}
@@ -167,9 +167,10 @@ def make_client(cfg: Config, concurrency: int = 32) -> httpx.AsyncClient:
                              transport=httpx.AsyncHTTPTransport(retries=0, limits=limits))
 
 
-async def send(client: httpx.AsyncClient, cfg: Config, req: BuiltRequest, extra_headers: dict | None = None) -> Exchange:
+async def send(client: httpx.AsyncClient, cfg: Config, req: BuiltRequest, extra_headers: dict | None = None,
+               key_env: str | None = None) -> Exchange:
     url = cfg.endpoint_base(req.system) + req.path
-    headers = {"Content-Type": "application/json", **req.headers, **(extra_headers or {}), **auth_headers(cfg, req.system)}
+    headers = {"Content-Type": "application/json", **req.headers, **(extra_headers or {}), **auth_headers(cfg, req.system, key_env)}
     ex = Exchange(url=url, request_headers=headers, body_bytes=req.body_bytes)
     t0 = time.perf_counter()
     ex.t_sent = iso_ms()
