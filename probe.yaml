@@ -16,7 +16,7 @@ paths:
 
 dataset:
   name: lytang/LLM-AggreFact
-  revision: null           # REQUIRED before Day 0: the Hugging Face commit hash; the sampler refuses to run without it
+  revision: 981dfd0bd8e58e7238a9ab92b2e6ea44bce918e4  # pinned Day 0 (lytang/LLM-AggreFact)
   test_split: test
   dev_split: dev
   # Part names as they appear in the dataset's `dataset` column -> display name, group, test k, threshold k.
