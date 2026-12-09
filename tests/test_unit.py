@@ -22,7 +22,7 @@ def cfg(tmp_path):
 
 # --------------------------------------------------------------------------- canonicalisation
 def test_request_hash_ignores_keys_and_ids(cfg, monkeypatch):
-    for s in "ABCDE":
+    for s in "ABCE":
         monkeypatch.setenv("OPENAI_API_KEY", "k1")
         r1 = build_request(cfg, s, "doc text", "claim text", "A")
         monkeypatch.setenv("OPENAI_API_KEY", "k2")
@@ -33,19 +33,19 @@ def test_request_hash_ignores_keys_and_ids(cfg, monkeypatch):
 
 def test_request_hash_changes_with_prompt_model_param(tmp_path):
     base = load_config(write_config(tmp_path))
-    h = {s: build_request(base, s, "d", "c", "A").request_sha256 for s in "ABCDE"}
-    assert len(set(h.values())) == 5
+    h = {s: build_request(base, s, "d", "c", "A").request_sha256 for s in "ABCE"}
+    assert len(set(h.values())) == 4
     assert build_request(base, "A", "d", "c", "B").request_sha256 != h["A"]   # wording
     assert build_request(base, "A", "d2", "c", "A").request_sha256 != h["A"]  # input
     (tmp_path / "x").mkdir()
     c2 = load_config(write_config(tmp_path / "x", {"systems": {"A": {"model": "jev-1.14.1"},
-                                                                "D": {"params": {"top_logprobs": 4}}}}))
+                                                                "E": {"params": {"reasoning_effort": "medium"}}}}))
     assert build_request(c2, "A", "d", "c", "A").request_sha256 != h["A"]
-    assert build_request(c2, "D", "d", "c", "A").request_sha256 != h["D"]
+    assert build_request(c2, "E", "d", "c", "A").request_sha256 != h["E"]
 
 
 def test_field_order_document_then_claim(cfg):
-    for s in "ABCDE":
+    for s in "ABCE":
         b = build_request(cfg, s, "THE_DOC", "THE_CLAIM", "A").body_bytes.decode()
         assert b.index("THE_DOC") < b.index("THE_CLAIM") < b.index("Is every statement")
 

@@ -1,13 +1,13 @@
 # Grounding checks with decision models: probe harness
 
-Code for the probe specified in *Probe Specification: Grounding Checks with Decision Models (End-to-End Manual)* and the *Developer Specification (v4.0)*. It compares five systems on LLM-AggreFact, asking "is this claim supported by this document?":
+Code for the probe specified in *Probe Specification: Grounding Checks with Decision Models (End-to-End Manual)* and the *Developer Specification (v4.0)*. It compares four systems on LLM-AggreFact, asking "is this claim supported by this document?":
 
 | System | Model | How p(supported) is obtained |
 |---|---|---|
 | A | Jev 1.14 (`jev-1.14.0`, TypeSafe `POST /v1/systemone`) | native `noul` probability |
 | B | Gemini Decision 1 (`gemini-decision-1`, `POST /v1beta/decisions`) | native `noul` probability |
 | C | OpenAI Decisions (`gpt-6-luna`, `POST /v1/decisions`) | native predicate probability |
-| D | GPT-6 Luna via chat | log-sum-exp of yes/no in the top-5 logprobs, 1 token |
+| ~~D~~ | ~~GPT-6 Luna via chat~~ | dropped 10 Dec 2026 after the smoke test, see [docs/deviations.md](docs/deviations.md) |
 | E | GPT-6.1 Sol via chat | JSON answer + confidence 0 to 100 |
 
 The run can be resumed after any crash or quota stop. It never pays for the same request twice: there is a response cache keyed on request hashes, and the pipeline stages are idempotent. While it runs you get events, traces, metrics, progress lines and alerts. Afterwards it can be audited through the run manifest, hash-chained call log, write-once raw archive, provenance and deviations log. Every harness test runs against a local mock vendor and makes no paid calls.
@@ -39,7 +39,7 @@ tests/          unit tests + Section 22 harness tests against the mock
 ```bash
 uv sync --frozen --extra data --extra dev     # Python 3.13, deps pinned in uv.lock
 uv run pytest -m "not slow"                    # unit + harness tests, no paid calls (~10 min)
-uv run pytest -m slow                          # full 24,100-job dry run against the mock (~12 min)
+uv run pytest -m slow                          # full 19,280-job dry run against the mock (~12 min)
 ```
 
 ## Running the probe (order of the manual's checklist, Section 37)
