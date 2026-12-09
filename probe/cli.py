@@ -33,6 +33,9 @@ def cmd_doctor(a):
     line(not gi["dirty"], "working tree clean" if not gi["dirty"] else f"uncommitted changes: {gi['dirty_files'][:5]}")
     for v, vc in cfg.raw["vendors"].items():
         line(bool(os.environ.get(vc["key_env"])), f"{vc['key_env']} present (alias {vc['key_alias']}); value never printed")
+        for fk in vc.get("fallback_keys") or []:
+            print(f"[{'ok' if os.environ.get(fk['key_env']) else 'info'}] fallback {fk['key_env']} "
+                  f"{'present' if os.environ.get(fk['key_env']) else 'not set (optional)'} (alias {fk['key_alias']})")
     line(bool(os.environ.get(cfg.raw["alerts"]["webhook_env"])), f"{cfg.raw['alerts']['webhook_env']} set")
     line(bool(cfg.raw["dataset"].get("revision")), "dataset.revision pinned in probe.yaml")
     line(bool(os.environ.get("HF_TOKEN")) or (cfg.data_dir / "raw").exists(), "HF_TOKEN set (gated dataset) or data/raw present")
