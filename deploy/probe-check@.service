@@ -1,0 +1,10 @@
+# Heartbeat check (manual 19.6): alerts and restarts the runner if its heartbeat is older than 2 minutes.
+[Unit]
+Description=Grounding probe heartbeat check (%i)
+
+[Service]
+Type=oneshot
+User=probe
+WorkingDirectory=/opt/grounding-decision-probe
+EnvironmentFile=/etc/grounding-probe/env
+ExecStart=/bin/sh -c '/opt/grounding-decision-probe/.venv/bin/probe status --run-id %i --check || systemctl restart probe-runner@%i'

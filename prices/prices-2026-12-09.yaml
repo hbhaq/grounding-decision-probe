@@ -1,0 +1,10 @@
+# Frozen price table (manual 31.2). USD per 1M tokens, read from each vendor's own
+# pricing page or documentation on 9 December 2026. Third-party price lists are not used.
+price_table_version: 1
+read_on: "2026-12-09"
+systems:
+  A: {input: 0.042, cached_input: 0.042, cache_write: 0.0,   output: 0.0,  source: "https://typesafe.ai/pricing"}
+  B: {input: 0.10,  cached_input: 0.10,  cache_write: 0.0,   output: 0.0,  source: "https://aistudio.google.com/docs/pricing"}
+  C: {input: 0.10,  cached_input: 0.01,  cache_write: 0.125, output: 0.0,  source: "https://developers.openai.com/api/docs/guides/decisions"}
+  D: {input: 0.10,  cached_input: 0.01,  cache_write: 0.125, output: 0.50, source: "https://developers.openai.com/api/docs/models/gpt-6-luna"}
+  E: {input: 2.00,  cached_input: 0.10,  cache_write: 2.50,  output: 10.0, source: "https://developers.openai.com/api/docs/models/gpt-6.1-sol"}

@@ -1,0 +1,15 @@
+# All prompt strings for the probe (manual 13). Changing anything here changes every
+# request hash: it is a new experiment, the runner refuses to resume, and the cache
+# cannot serve answers to the old prompt.
+prompts_version: 1
+wordings:
+  A: "Is every statement in the CLAIM supported by the DOCUMENT? Answer yes only if all of it is supported; if any part is missing from or contradicted by the DOCUMENT, answer no."
+  B: "Does the DOCUMENT contain enough information to confirm every part of the CLAIM? Answer no if anything in the CLAIM is missing from or contradicted by the DOCUMENT."
+chat:
+  system_D: "You are a fact-checking component. You are given a DOCUMENT and a CLAIM. Reply with exactly one word: yes or no."
+  system_E: "You are a fact-checking component. You are given a DOCUMENT and a CLAIM. Reply in the required JSON format."
+  user_template: "DOCUMENT:\n{document}\n\nCLAIM:\n{claim}\n\n{question}"
+decision:
+  # Content as two labelled fields, DOCUMENT and CLAIM, in each API's content structure.
+  document_label: DOCUMENT
+  claim_label: CLAIM
