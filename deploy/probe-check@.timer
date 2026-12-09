@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the grounding probe heartbeat check every minute (%i)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=probe-check@%i.service
+
+[Install]
+WantedBy=timers.target

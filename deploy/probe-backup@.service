@@ -1,0 +1,11 @@
+# Backup (manual 14.6): SQLite online backup of state, cache and ledger, copy of new raw files,
+# calls.jsonl head-hash anchor, then backup.sync_command (e.g. gsutil rsync to the object-locked bucket).
+[Unit]
+Description=Grounding probe backup (%i)
+
+[Service]
+Type=oneshot
+User=probe
+WorkingDirectory=/opt/grounding-decision-probe
+EnvironmentFile=/etc/grounding-probe/env
+ExecStart=/opt/grounding-decision-probe/.venv/bin/probe backup --run-id %i

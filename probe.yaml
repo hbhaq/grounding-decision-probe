@@ -1,0 +1,180 @@
+# Grounding checks with decision models: probe configuration.
+# Every field here is hashed into the run manifest. A change to anything that
+# alters a request (model IDs, endpoints, params, prompts) is a new experiment.
+config_version: 1
+probe_name: grounding-decision-models
+
+seed: 20261204            # sampling seed (manual 10.8)
+bootstrap_seed: 20261205  # fixed bootstrap seed, recorded in the run manifest (manual 28.1)
+bootstrap_resamples: 10000
+
+paths:
+  home: .                  # probe home: data/, cache/, runs/ live under it
+  prompts: prompts.yaml
+  price_table: prices/prices-2026-12-09.yaml
+  error_map: errors.yaml
+
+dataset:
+  name: lytang/LLM-AggreFact
+  revision: null           # REQUIRED before Day 0: the Hugging Face commit hash; the sampler refuses to run without it
+  test_split: test
+  dev_split: dev
+  # Part names as they appear in the dataset's `dataset` column -> display name, group, test k, threshold k.
+  # Verify the exact strings on Day 0; the sampler stops and lists the names it found if any is missing.
+  parts:
+    RAGTruth:        {display: RAGTruth,             group: retrieved, test_k: 273, threshold_k: 91}
+    ClaimVerify:     {display: ClaimVerify,          group: retrieved, test_k: 273, threshold_k: 91}
+    FactCheck-GPT:   {display: FactCheck-GPT,        group: retrieved, test_k: 273, threshold_k: 91}
+    Reveal:          {display: REVEAL,               group: retrieved, test_k: 273, threshold_k: 91}
+    Lfqa:            {display: LFQA,                 group: retrieved, test_k: 273, threshold_k: 91}
+    ExpertQA:        {display: ExpertQA,             group: retrieved, test_k: 273, threshold_k: 91}
+    AggreFact-CNN:   {display: AggreFact-CNN,        group: summaries, test_k: 273, threshold_k: 91}
+    AggreFact-XSum:  {display: AggreFact-XSum,       group: summaries, test_k: 273, threshold_k: 91}
+    TofuEval-MediaS: {display: TofuEval-MediaSum,    group: summaries, test_k: 272, threshold_k: 91}
+    TofuEval-MeetB:  {display: TofuEval-MeetingBank, group: summaries, test_k: 272, threshold_k: 91}
+    Wice:            {display: WiCE,                 group: summaries, test_k: 272, threshold_k: 90}
+  subset_size: 200         # consistency, wording and latency subsets (each)
+  max_tokens: 30000        # doc + claim; longer rows are truncated identically for every system and flagged
+  tokenizer: tiktoken:o200k_base   # local proxy tokenizer for Day 0 counts and spend estimates
+
+vendors:
+  typesafe: {key_env: JEV_API_KEY,    key_alias: typesafe-probe-1, cap_usd: 2.0}
+  google:   {key_env: GEMINI_API_KEY, key_alias: google-probe-1,   cap_usd: 3.0}
+  openai:   {key_env: OPENAI_API_KEY, key_alias: openai-probe-1,   cap_usd: 25.0}
+total_cap_usd: 30.0
+budget_alert_fractions: [0.5, 0.8, 0.95, 1.0]
+
+# One entry per system. `model_returned` is the exact model string the response must carry
+# (defaults to `model`); set it from the smoke test if a vendor returns a dated snapshot.
+# `model_check`: required = response must name the model; if_present = check only when the vendor returns one.
+systems:
+  A:
+    name: Jev 1.14
+    vendor: typesafe
+    adapter: jev
+    parser: jev
+    base_url: https://api.typesafe.ai
+    path: /v1/systemone
+    model: jev-1.14.0
+    model_check: required
+    max_output_tokens: 0
+    headers: {}            # never send TypeSafe-Danger-Zone-* headers (manual 12.3)
+    question_name: supported
+  B:
+    name: Gemini Decision 1
+    vendor: google
+    adapter: gemini_decision
+    parser: gemini_decision
+    base_url: https://generativelanguage.googleapis.com
+    path: /v1beta/decisions
+    model: gemini-decision-1
+    model_check: if_present  # the documented response carries no model field; confirm on Day 1
+    max_output_tokens: 0
+    headers: {}
+    question_name: supported
+  C:
+    name: OpenAI Decisions
+    vendor: openai
+    adapter: openai_decisions
+    parser: openai_decisions
+    base_url: https://api.openai.com
+    path: /v1/decisions
+    model: gpt-6-luna
+    model_check: required
+    max_output_tokens: 0
+    headers: {}
+    question_name: supported
+  D:
+    name: GPT-6 Luna chat
+    vendor: openai
+    adapter: openai_chat_logprobs
+    parser: openai_chat_logprobs
+    base_url: https://api.openai.com
+    path: /v1/chat/completions
+    model: gpt-6-luna
+    model_check: required
+    max_output_tokens: 1
+    headers: {}
+    params: {temperature: 0, max_completion_tokens: 1, logprobs: true, top_logprobs: 5, reasoning_effort: none}
+  E:
+    name: GPT-6.1 Sol chat
+    vendor: openai
+    adapter: openai_chat_confidence
+    parser: openai_chat_confidence
+    base_url: https://api.openai.com
+    path: /v1/chat/completions
+    model: gpt-6.1-sol
+    model_check: required
+    # reasoning tokens are billed as output; 'low' is the lowest effort gpt-6.1-sol accepts ('none' is not listed)
+    max_output_tokens: 512
+    headers: {}
+    params: {max_completion_tokens: 512, reasoning_effort: low}
+
+phases:                     # run order (manual 25.1)
+  - {name: warmup,      examples: 20,  concurrency: 4}
+  - {name: main,        concurrency: 4}
+  - {name: latency,     concurrency: 1}
+  - {name: consistency, concurrency: 4, runs: [2, 3]}
+  - {name: wording,     concurrency: 4}
+smoke_examples_per_label: 10
+
+runner:
+  timeout_s: 30
+  connect_timeout_s: 10
+  watchdog_s: 45
+  lease_s: 120
+  lease_renew_s: 15
+  retry_delays_s: [1, 4, 16]
+  retry_jitter: 0.2
+  retry_after_max_s: 120
+  retry_wait_s: 600
+  max_cycles: 3
+  block_size: 50
+  max_blocks_ahead: 2
+  breaker_consecutive: 10
+  breaker_window: 40
+  breaker_fail_fraction: 0.25
+  breaker_cooldown_s: 300
+  breaker_max_s: 3600
+  bad_request_pause_after: 3
+  heartbeat_s: 15
+  heartbeat_stale_s: 120
+  progress_s: 30
+  metrics_s: 60
+  stall_s: 300
+  drift_window_s: 900
+  drift_fraction: 0.25
+  projection_every: 200
+  reservation_input_factor: 1.1
+  run_window_hours: 48
+
+cache:
+  mode: read-write          # read-write | read-only | refresh | off  (manual 16.4)
+
+alerts:
+  webhook_env: PROBE_ALERT_WEBHOOK
+  repeat_s: 900
+  error_rate_threshold: 0.10
+
+backup:
+  every_s: 900
+  # Shell command run after each local snapshot; {src} is the snapshot dir. Example for GCS:
+  #   gsutil -m rsync -r {src} gs://BUCKET/grounding-probe
+  sync_command: null
+
+cost_model:
+  n_checks: 100000
+  c_review: {base: 0.25, grid: [0.10, 0.25, 0.50]}
+  c_slip: {base: 5.0, grid: [0.0, 5.0, 50.0]}
+  pi: {base: 0.20, grid: [0.10, 0.20, 0.30]}
+  llm_second_check_system: E
+thresholds:
+  max_slip: 0.02
+  block_precision: 0.95
+  min_examples: 20
+decision_rule:
+  max_p95_latency_ms: 1000
+  max_invalid_rate: 0.01
+  max_slip_upper: 0.04
+  tie_within: 0.10
+  licence_ok: {A: true, B: true, C: true, D: true, E: true}   # confirm commercial-use terms per vendor

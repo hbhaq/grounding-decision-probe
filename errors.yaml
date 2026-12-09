@@ -1,0 +1,40 @@
+# Vendor error -> error class mapping (manual 17.1). First matching rule wins.
+# `body` is a case-insensitive regex over the response body. Check every rule against
+# each vendor's error reference on Day 1 (several vendors use 429 for both rate
+# limits and exhausted quota and tell them apart only in the body).
+error_map_version: 1
+vendors:
+  openai:
+    - {status: 429, body: "insufficient_quota|billing_hard_limit|exceeded your current quota", class: quota_exhausted}
+    - {status: 429, class: rate_limited}
+    - {status: 401, class: auth}
+    - {status: 403, class: auth}
+    - {status: 400, body: "content_policy|safety|refus", class: refused}
+  google:
+    - {status: 400, body: "\"code\"\\s*:\\s*\"safety\"|safety violations", class: refused}
+    - {status: 400, body: "FAILED_PRECONDITION|billing", class: quota_exhausted}
+    - {status: 403, body: "billing|BILLING_DISABLED", class: quota_exhausted}
+    - {status: 429, body: "billing|credits|prepay", class: quota_exhausted}
+    - {status: 429, class: rate_limited}
+    - {status: 401, class: auth}
+    - {status: 403, class: auth}
+  typesafe:
+    - {status: 402, class: quota_exhausted}
+    - {status: 429, body: "credit|quota|balance|payment", class: quota_exhausted}
+    - {status: 429, class: rate_limited}
+    - {status: 401, class: auth}
+    - {status: 403, class: auth}
+defaults:
+  - {status: 408, class: timeout}
+  - {status: 429, class: rate_limited}
+  - {status: 500, class: server}
+  - {status: 502, class: server}
+  - {status: 503, class: server}
+  - {status: 504, class: server}
+  - {status: 529, class: server}
+  - {status: 400, class: bad_request}
+  - {status: 404, class: bad_request}
+  - {status: 413, class: bad_request}
+  - {status: 422, class: bad_request}
+  - {status: 401, class: auth}
+  - {status: 403, class: auth}

@@ -1,0 +1,8 @@
+# Integration log, one entry per system (manual 26.3). A diagnostic: informs the tie-break, not the ranking.
+# Fill in during Day 1. `score` is 1 (painful) to 5 (trivial).
+systems:
+  A: {minutes_to_first_call: null, hours_to_working_adapter: null, adapter_loc: null, doc_gaps: [], surprises: [], idempotency_key: null, vendor_cap_behaviour: null, score: null, why: ""}
+  B: {minutes_to_first_call: null, hours_to_working_adapter: null, adapter_loc: null, doc_gaps: [], surprises: [], idempotency_key: null, vendor_cap_behaviour: null, score: null, why: ""}
+  C: {minutes_to_first_call: null, hours_to_working_adapter: null, adapter_loc: null, doc_gaps: [], surprises: [], idempotency_key: null, vendor_cap_behaviour: null, score: null, why: ""}
+  D: {minutes_to_first_call: null, hours_to_working_adapter: null, adapter_loc: null, doc_gaps: [], surprises: [], idempotency_key: null, vendor_cap_behaviour: null, score: null, why: ""}
+  E: {minutes_to_first_call: null, hours_to_working_adapter: null, adapter_loc: null, doc_gaps: [], surprises: [], idempotency_key: null, vendor_cap_behaviour: null, score: null, why: ""}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the grounding probe every 15 minutes (%i)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Unit=probe-backup@%i.service
+
+[Install]
+WantedBy=timers.target

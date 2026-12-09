@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Run data: benchmark text (CC BY-ND, evaluation only) and paid responses. Never commit; back up to the bucket.
+data/
+runs/
+cache/
+backups/
+archives/
+ledger.sqlite*
+pipeline.sqlite*
+.env
+deploy/env
