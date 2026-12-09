@@ -85,7 +85,6 @@ def test_fault_injection_classes(home, mock):
         {"path": "/v1/systemone", "kind": "429", "every": 3, "retry_after": 0},
         {"path": "/v1beta/decisions", "kind": "500", "every": 4},
         {"path": "/v1/decisions", "kind": "slow", "seconds": 2.5, "every": 9},
-        {"path": "/v1/chat/completions", "model": "gpt-6-luna", "kind": "hang", "seconds": 10, "every": 11},
         {"path": "/v1/chat/completions", "model": "gpt-6.1-sol", "kind": "malformed", "every": 6},
     ])
     run(cfg)
@@ -94,7 +93,6 @@ def test_fault_injection_classes(home, mock):
     assert ("A", "rate_limited") in cls
     assert ("B", "server") in cls
     assert ("C", "timeout") in cls
-    assert ("D", "timeout") in cls
     assert ("E", "invalid_output") in cls
     states = dict(con.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
     assert states.get("succeeded", 0) + states.get("protocol_failure", 0) == sum(states.values())
@@ -114,7 +112,7 @@ def test_model_change_pauses_only_that_system(home, mock):
     st = con.execute("SELECT paused, reason FROM system_state WHERE system='C'").fetchone()
     assert st["paused"] == 1 and st["reason"] == "model_changed"
     left = dict(con.execute("SELECT system, SUM(state!='succeeded') FROM jobs GROUP BY system").fetchall())
-    assert left["A"] == left["B"] == left["D"] == left["E"] == 0 and left["C"] > 0
+    assert left["A"] == left["B"] == left["E"] == 0 and left["C"] > 0
     assert con.execute("SELECT COUNT(*) FROM attempts WHERE error_class='model_changed'").fetchone()[0] == 1
 
 
@@ -389,7 +387,7 @@ def test_full_plan_dry_run_against_mock(tmp_path, mock):
     probe(cfg, "sample")
     probe(cfg, "plan", "--allow-dirty", "--run-id", "full")
     con = db(home, "full")
-    per = dict(con.execute("SELECT phase, COUNT(*)/5 FROM jobs GROUP BY phase").fetchall())
+    per = dict(con.execute("SELECT phase, COUNT(*)/4 FROM jobs GROUP BY phase").fetchall())
     assert per == {"warmup": 20, "main": 4000, "latency": 200, "consistency": 400, "wording": 200}
     con.close()
     t0 = time.time()
@@ -397,11 +395,11 @@ def test_full_plan_dry_run_against_mock(tmp_path, mock):
     con = db(home, "full")
     assert con.execute("SELECT COUNT(*) FROM jobs WHERE state!='succeeded'").fetchone()[0] == 0
     # phase order per system: every main job finished before that system's first latency job was sent
-    for s in "ABCDE":
+    for s in "ABCE":
         last_main = con.execute("SELECT MAX(t_received) FROM attempts WHERE system=? AND phase='main'", (s,)).fetchone()[0]
         first_lat = con.execute("SELECT MIN(t_sent) FROM attempts WHERE system=? AND phase='latency'", (s,)).fetchone()[0]
         assert last_main <= first_lat
-    print(f"24,100 jobs in {time.time() - t0:.0f} s")
+    print(f"19,280 jobs in {time.time() - t0:.0f} s")
     assert probe(cfg, "verify", "--run-id", "full").returncode != 2
 
 
@@ -417,7 +415,7 @@ def test_quota_switches_to_fallback_key(home, mock, monkeypatch):
     assert_exactly_once(con)
     st = con.execute("SELECT COUNT(*) FROM system_state WHERE paused_ever=1").fetchone()[0]
     assert st == 0
-    aliases = {r[0] for r in con.execute("SELECT DISTINCT key_alias FROM attempts WHERE system IN ('C','D','E')")}
+    aliases = {r[0] for r in con.execute("SELECT DISTINCT key_alias FROM attempts WHERE system IN ('C','E')")}
     assert aliases == {"openai-probe-1", "openai-probe-2"}
     # every quota failure was on the first key; nothing failed on the second
     bad = con.execute("SELECT DISTINCT key_alias FROM attempts WHERE error_class='quota_exhausted'").fetchall()

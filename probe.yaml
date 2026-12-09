@@ -86,18 +86,8 @@ systems:
     max_output_tokens: 0
     headers: {}
     question_name: supported
-  D:
-    name: GPT-6 Luna chat
-    vendor: openai
-    adapter: openai_chat_logprobs
-    parser: openai_chat_logprobs
-    base_url: https://api.openai.com
-    path: /v1/chat/completions
-    model: gpt-6-luna
-    model_check: required
-    max_output_tokens: 1
-    headers: {}
-    params: {temperature: 0, max_completion_tokens: 1, logprobs: true, top_logprobs: 5, reasoning_effort: none}
+  # D (GPT-6 Luna chat, logprobs) dropped 10 Dec 2026 after the Day 1 smoke test: Luna returns only the
+  # top-1 logprob and rejects max_completion_tokens 1, so no probability can be formed. C still covers Luna.
   E:
     name: GPT-6.1 Sol chat
     vendor: openai
@@ -107,10 +97,12 @@ systems:
     path: /v1/chat/completions
     model: gpt-6.1-sol
     model_check: required
-    # reasoning tokens are billed as output; 'low' is the lowest effort gpt-6.1-sol accepts ('none' is not listed)
-    max_output_tokens: 512
+    # reasoning tokens are billed as output; 'low' is the lowest effort gpt-6.1-sol accepts ('none' is not listed).
+    # Lowered from 512 to 128 on 10 Dec 2026 after the smoke test (max seen 57, all finish_reason=stop) so the
+    # spend gate's reservation fits the OpenAI cap. See docs/deviations.md.
+    max_output_tokens: 128
     headers: {}
-    params: {max_completion_tokens: 512, reasoning_effort: low}
+    params: {max_completion_tokens: 128, reasoning_effort: low}
 
 phases:                     # run order (manual 25.1)
   - {name: warmup,      examples: 20,  concurrency: 4}
@@ -179,4 +171,4 @@ decision_rule:
   max_invalid_rate: 0.01
   max_slip_upper: 0.04
   tie_within: 0.10
-  licence_ok: {A: true, B: true, C: true, D: true, E: true}   # confirm commercial-use terms per vendor
+  licence_ok: {A: true, B: true, C: true, E: true}   # confirm commercial-use terms per vendor
