@@ -227,6 +227,10 @@ LLM-AggreFact is licensed **CC BY-ND 4.0** and is used here for evaluation only.
 
 No API keys or tokens are stored in the repository; the harness only reads them from the environment.
 
+## Licence
+
+Code is released under the [MIT licence](LICENSE). Results, figures and the report (`results/`, `docs/report/`, `docs/figures/`) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). LLM-AggreFact keeps its own CC BY-ND 4.0 licence.
+
 ## Credit and citation
 
 Probe designed and run by Genie, Emumba's GenAI R&D group.
