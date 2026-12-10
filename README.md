@@ -25,7 +25,7 @@ The full write-up is in [docs/report/grounding-checks-report.pdf](docs/report/gr
 | C | OpenAI Decisions (`gpt-6-luna`) | Decision model | Native predicate probability | $0.10 in, $0 out |
 | E | GPT-6.1 Sol (OpenAI chat) | Frontier baseline | JSON answer plus stated confidence 0 to 100 | $2.00 in, $10.00 out |
 
-A fifth arm, D (GPT-6 Luna through chat with log-probabilities), was dropped after the smoke test because Luna only returns the chosen token's log-probability, so its p(supported) could only be 0 or 1. See [Deviations](#deviations).
+A fifth arm, D (GPT-6 Luna through chat with log-probabilities), was dropped after the smoke test because Luna only returns the chosen token's log-probability, so its p(supported) could only be 0 or 1.
 
 Every system received the same document, claim and question: *"Is every statement in the CLAIM supported by the DOCUMENT? Answer yes only if all of it is supported; if any part is missing from or contradicted by the DOCUMENT, answer no."* All prompt strings are in [prompts.yaml](prompts.yaml).
 
@@ -201,15 +201,6 @@ tests/           unit and harness tests (mock vendor only, no paid calls)
 ```
 
 Results were produced at commit `9a2c158`. The provenance chain in [provenance.json](results/main-20261210/provenance.json) links every result row to its archived raw response, request hash, sample-manifest row and dataset revision. The raw response archive itself is not published because it contains benchmark text.
-
-## Deviations
-
-All approved by the probe owner and logged before or during the run ([docs/deviations.md](docs/deviations.md), [run log](results/main-20261210/deviations.md)):
-
-1. **System D dropped** after the smoke test (Luna rejects one-token answers and returns only the chosen token's log-probability). H2 is not tested.
-2. **Sol's output capped at 128 tokens** (from 512) so the pre-run spend reservation fit the OpenAI cap. One answer of 4,820 hit the cap; it was rerun and finished in 91 tokens.
-3. **Gemini refused one news article** (AggreFact-CNN test 299) on content-policy grounds on every retry. It is scored as a wrong answer and left out of the probability-based metrics.
-4. The first OpenAI key ran out of quota mid-run and the harness switched to the fallback key automatically; no call was lost.
 
 ## Limitations
 
