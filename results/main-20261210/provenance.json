@@ -1,0 +1,99 @@
+{
+  "activity": {
+    "stages": [
+      {
+        "code_version": "export-v1",
+        "inputs_hash": "0a214307d8b2e0b1db8509fd18c36e634d1f4efbeffab9f0178b185e9236e087",
+        "name": "export",
+        "outputs_json": "{\"/home/user/grounding-decision-probe/runs/main-20261210/results.csv\": \"54a33068ef87028de01764bc685217fde87d49e778888c685555727aee5322ad\"}"
+      },
+      {
+        "code_version": "scorer-v1",
+        "inputs_hash": "d395b2d3fbdf5a9de1707ab0fea92782c28d6f6cfdcc76c2f131df2f46456125",
+        "name": "score",
+        "outputs_json": "{\"/home/user/grounding-decision-probe/runs/main-20261210/scores/scores.json\": \"97377086b10eb1f3a62cf3bdce9a3a2532cc4198993ff58f02574b316bfb90d1\"}"
+      },
+      {
+        "code_version": "report-v1",
+        "inputs_hash": "50fe06193d025ec09e5365a0e2f07e01ab6dcc8eff6b012ba1846e15151ce60c",
+        "name": "report",
+        "outputs_json": "{\"/home/user/grounding-decision-probe/runs/main-20261210/report/results.md\": \"85a16e03f9f9ac1476844849ae9a13dd8c1f0513b15860b66e8b299b6fbe15cf\"}"
+      }
+    ]
+  },
+  "agent": {
+    "operator": "unknown",
+    "repository_commit": "9a2c158a8be8fcbd2a72663e56f3e88ae82b3e5277e1ec1cfaa6278183feb295"
+  },
+  "cached_answers_reused_from_runs": [],
+  "chain": "results.csv row -> attempt (live or cache, origin_attempt_id) -> raw/<system>/<attempt>.json.gz (raw_sha256) -> job (request_sha256) -> sample manifest row (doc_sha256, claim_sha256) -> dataset revision",
+  "entity": {
+    "config": {
+      "experiment_sha256": "dbca2a6eb4d1433bfb96a62d64f7fa172aa981ec4346addb745a99835eb464bc",
+      "file_sha256": "f3055d3fda004ecae1e534dda1d07a8e802098ea45bdbd7c220589a12d05f1c9",
+      "path": "/home/user/grounding-decision-probe/probe.yaml",
+      "sha256": "5df58320c421a76a5126d8f2fa267af933dcc0998174a373876fcbb47be62866",
+      "version": 1
+    },
+    "dataset": {
+      "name": "lytang/LLM-AggreFact",
+      "revision": "981dfd0bd8e58e7238a9ab92b2e6ea44bce918e4"
+    },
+    "price_table": {
+      "read_on": "2026-12-09",
+      "sha256": "062b9d2e098ab553ac233bd5a31c2598c9cc83c23bd5739562a9031383326f41",
+      "version": 1
+    },
+    "prompts": {
+      "sha256": "f1ed1cd389e4a637e434c836bf6468313664b96f5fdb600231e7ce262aed87ab",
+      "version": 1
+    },
+    "raw_archive": {
+      "files": 19291
+    },
+    "results_csv": {
+      "sha256": "54a33068ef87028de01764bc685217fde87d49e778888c685555727aee5322ad"
+    },
+    "run_manifest": {
+      "sha256": "1f6e9857181b4d4197587582392d08e19ca002904fc3e56cf3f3fade1aa6a207"
+    },
+    "sample_manifest": {
+      "path": "data/sample/manifest-20261204-981dfd0bd8e5.jsonl",
+      "sha256": "0e24c4a9c371ac0b57a525bfeebbe0a5521125b788d2dc15484c52db01750e15"
+    },
+    "scores": {
+      "sha256": "97377086b10eb1f3a62cf3bdce9a3a2532cc4198993ff58f02574b316bfb90d1"
+    }
+  },
+  "parser_versions": {
+    "A": "jev-v1",
+    "B": "gemini_decision-v1",
+    "C": "openai_decisions-v1",
+    "E": "openai_chat_confidence-v1"
+  },
+  "prefix": {
+    "probe": "urn:grounding-probe:"
+  },
+  "wasDerivedFrom": [
+    [
+      "results_csv",
+      "raw_archive"
+    ],
+    [
+      "raw_archive",
+      "jobs"
+    ],
+    [
+      "jobs",
+      "sample_manifest"
+    ],
+    [
+      "sample_manifest",
+      "dataset"
+    ],
+    [
+      "scores",
+      "results_csv"
+    ]
+  ]
+}

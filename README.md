@@ -1,82 +1,257 @@
-# Grounding checks with decision models: probe harness
+# Grounding checks with decision models
 
-Code for the probe specified in *Probe Specification: Grounding Checks with Decision Models (End-to-End Manual)* and the *Developer Specification (v4.0)*. It compares four systems on LLM-AggreFact, asking "is this claim supported by this document?":
+**Can a cheap decision model replace a frontier LLM for checking whether an AI-written claim is backed by its source, and how much of that checking can run without a person?**
 
-| System | Model | How p(supported) is obtained |
-|---|---|---|
-| A | Jev 1.14 (`jev-1.14.0`, TypeSafe `POST /v1/systemone`) | native `noul` probability |
-| B | Gemini Decision 1 (`gemini-decision-1`, `POST /v1beta/decisions`) | native `noul` probability |
-| C | OpenAI Decisions (`gpt-6-luna`, `POST /v1/decisions`) | native predicate probability |
-| ~~D~~ | ~~GPT-6 Luna via chat~~ | dropped 10 Dec 2026 after the smoke test, see [docs/deviations.md](docs/deviations.md) |
-| E | GPT-6.1 Sol via chat | JSON answer + confidence 0 to 100 |
+This repository holds the harness, prompts, scorer and results of a probe that sent the same 4,000 grounding checks from [LLM-AggreFact](https://huggingface.co/datasets/lytang/LLM-AggreFact) to three decision models and to a frontier chat model, and measured accuracy, calibration, automation, cost and latency. The probe ran on 10 December 2026 and cost about $11 in API calls.
 
-The run can be resumed after any crash or quota stop. It never pays for the same request twice: there is a response cache keyed on request hashes, and the pipeline stages are idempotent. While it runs you get events, traces, metrics, progress lines and alerts. Afterwards it can be audited through the run manifest, hash-chained call log, write-once raw archive, provenance and deviations log. Every harness test runs against a local mock vendor and makes no paid calls.
+The full write-up is in [docs/report/grounding-checks-report.pdf](docs/report/grounding-checks-report.pdf). This README is the short version.
 
-## Layout (manual 14.3)
+## TL;DR
 
-```
-probe/
-  sampler/      fetch -> eligibility -> tokenize -> sample (seed 20261204), idempotent stages
-  adapters/     one per system: build request, send, return raw exchange (no parsing, no retries)
-  parsers/      raw response -> p_supported, tokens, model ID; versioned, offline only
-  cache/        response cache: index over the raw archive (request hash + replicate tag)
-  runner/       plan, scheduler, job state machine, retries, breaker, spend ledger, logs, traces, alerts
-  scorer/       every metric, bootstrap CIs, H1 to H4, cost model, decision rule (stored data only)
-  report/       summary table, six charts, worked examples
-  mock_vendor/  imitates all four APIs and injects faults
-  pipeline.py   stage records (input hashes, code version, output hashes)
-  ops.py        status, show, trace, replay, reparse, export, verify, reconcile, cache, backup, provenance
-probe.yaml      config (models, endpoints, caps, retry policy, phases, cost model)
-prompts.yaml    every prompt string (versioned; any change = new experiment)
-prices/         frozen price table read 9 Dec 2026 from vendor pages
-errors.yaml     vendor error -> error class map
-deploy/         systemd units (runner, heartbeat check, backup) and env template
-tests/          unit tests + Section 22 harness tests against the mock
-```
+- **Accuracy is a three-way tie.** Jev 1.14 (78.6%), GPT-6.1 Sol (78.5%) and Gemini Decision 1 (78.0%) are statistically level. OpenAI Decisions trails at 75.6%.
+- **Only the decision models' confidence can be trusted.** Jev and Gemini have calibration errors (ECE) of 0.05 and 0.04. Sol's is 0.19, and 77% of its mistakes come with 95% confidence or more.
+- **Decision models are 20 to 40 times cheaper and about 10 times faster.** $5 to $11 per 100,000 checks against $212 for Sol; p95 latency 156 to 386 ms against 2.7 s.
+- **Nothing can approve claims unattended at a 2% error target on this benchmark.** Jev and Gemini can auto-reject about 1 claim in 10 at about 93% precision; Sol and OpenAI Decisions cannot settle any.
+- **The traffic matters more than the model** (exploratory). At a realistic 20% share of bad claims, Jev and Gemini could auto-approve about 19% of claims at 2% error; at 10%, more than half.
+
+**Recommendation:** use Jev or Gemini as the grounding check, or run both and send their disagreements to review. Measure your deployment's real share of unsupported claims before setting automation targets.
+
+## Systems compared
+
+| | System | Type | How p(supported) is obtained | List price per 1M tokens (9 Dec 2026) |
+|---|---|---|---|---|
+| A | Jev 1.14 (TypeSafe AI, `jev-1.14.0`) | Decision model | Native yes/no probability | $0.042 in, $0 out |
+| B | Gemini Decision 1 (Google, `gemini-decision-1`) | Decision model | Native yes/no probability | $0.10 in, $0 out |
+| C | OpenAI Decisions (`gpt-6-luna`) | Decision model | Native predicate probability | $0.10 in, $0 out |
+| E | GPT-6.1 Sol (OpenAI chat) | Frontier baseline | JSON answer plus stated confidence 0 to 100 | $2.00 in, $10.00 out |
+
+A fifth arm, D (GPT-6 Luna through chat with log-probabilities), was dropped after the smoke test because Luna only returns the chosen token's log-probability, so its p(supported) could only be 0 or 1. See [Deviations](#deviations).
+
+Every system received the same document, claim and question: *"Is every statement in the CLAIM supported by the DOCUMENT? Answer yes only if all of it is supported; if any part is missing from or contradicted by the DOCUMENT, answer no."* All prompt strings are in [prompts.yaml](prompts.yaml).
+
+## Data
+
+[LLM-AggreFact](https://huggingface.co/datasets/lytang/LLM-AggreFact) (Tang, Laban and Durrett, 2024) at revision `981dfd0`: 11 human-labelled datasets of AI-written sentences marked supported or not supported by their source, covering retrieval-grounded answers (RAGTruth, ClaimVerify, FactCheck-GPT, REVEAL, LFQA, ExpertQA, WiCE) and summaries (AggreFact-CNN, AggreFact-XSum, TofuEval-MediaSum, TofuEval-MeetingBank).
+
+- **Test set:** 3,000 claims, 272 or 273 per part, balanced within each part (48% unsupported overall). Headline metric is the benchmark's own: balanced accuracy averaged over the 11 parts.
+- **Threshold set:** 1,000 claims from the development split, used only to choose automation lines.
+- **Subsets:** 200 claims each for clean latency, repeat consistency (3 runs) and rewording sensitivity.
+- Sample seed `20261204`. The sampled IDs, labels and token counts (no text) are in [sample/](sample/).
+
+## Results
+
+Test set, 3,000 claims per system. Full table in [results/main-20261210/scores/scores.json](results/main-20261210/scores/scores.json) and Appendix A of the report.
+
+| Measure | A Jev 1.14 | B Gemini Decision 1 | C OpenAI Decisions | E GPT-6.1 Sol |
+|---|---|---|---|---|
+| Balanced accuracy, 11-part avg (95% CI) | **78.6%** (77.2–80.0) | 78.0% (76.6–79.5) | 75.6% (74.2–77.1) | 78.5% (77.1–80.0) |
+| ECE (lower is better) | 0.052 | **0.041** | 0.145 | 0.186 |
+| Brier score (lower is better) | **0.143** | 0.153 | 0.186 | 0.190 |
+| AUROC | 0.876 | 0.861 | 0.844 | **0.878** |
+| Confident mistakes (≥95% and wrong) | 84 (2.8%) | **58 (1.9%)** | 314 (10.5%) | 466 (15.5%) |
+| Share settled automatically at 2% slip | 9.4% | **9.8%** | 0% | 0% |
+| p50 / p95 latency (ms) | **91 / 156** | 176 / 301 | 188 / 386 | 1,663 / 2,687 |
+| API cost per 100k checks | **$4.99** | $9.78 | $11.31 | $211.61 |
+| Total per 100k incl. $0.25 human review | $23,855 | **$23,797** | $25,011 | $25,212 |
+| Flip rate (same claim, 3 runs) | 2.0% | 0.0% | 0.0% | 1.5% |
+| Actual spend, main run | $0.24 | $0.47 | $0.51 | $9.83 |
+
+![Accuracy with 95% bootstrap intervals](docs/figures/f1_accuracy.png)
+
+**Calibration is what separates them.** Jev and Gemini follow the diagonal; OpenAI Decisions and Sol pile their answers at 0 and 1, and when Sol says 99% the claim is supported only about 83% of the time. Sol used just 34 distinct probability values across 3,000 claims.
+
+![Reliability diagrams and probability histograms](docs/figures/f3_reliability.png)
+
+**No system reaches 2% slip on auto-approvals** with at least 20 passed claims (lowest: Gemini 2.1%, Jev 2.8%, Sol 7.7%, OpenAI Decisions 13.0%).
+
+![Share passed against slip](docs/figures/f4_slip.png)
+
+![Cost against latency](docs/figures/f5_cost_latency.png)
+
+### Pre-registered hypotheses
+
+| Hypothesis | Result |
+|---|---|
+| H1: each decision model is within 2 points of Sol on accuracy (TOST, Holm-corrected) | Supported for Jev (+0.1, p = 0.004) and Gemini (−0.5, p = 0.018). Not for OpenAI Decisions (−2.9, 90% CI −4.1 to −1.6). |
+| H2: the Decisions API is better calibrated than the same model through chat | Not tested (System D dropped). |
+| H3: some decision model has ECE ≤ 0.05 and automates ≥ 70% at 2% slip | Not supported. Best is Gemini, ECE 0.041 but 9.8% automated. |
+| H4: ranking by total cost differs from ranking by API price | Supported. Jev and Gemini swap places once review cost is counted. |
+
+The pre-registered decision rule requires a usable pass line, so it **recommends no system for unattended approval** on this benchmark.
+
+### Exploratory what-ifs (not pre-registered)
+
+These re-score the saved answers offline at no cost. Treat them as guidance, not headline results.
+
+- **Looser error targets.** At 5% allowed slip Jev settles 13% and Gemini 15% of claims; at 10%, 30% and 26%. Sol and OpenAI Decisions settle nothing until 15%.
+- **Realistic bad-claim rates.** Re-weighting the test answers to 20% unsupported lets Jev and Gemini auto-approve about 19% at 2% error; at 10%, every system clears 50%. Pass lines here are chosen in-sample, so this is optimistic.
+- **Combining models.** Averaging Jev and Gemini gives 78.8% accuracy and ECE 0.029 for about $15 per 100k. When they disagree (10% of claims) Jev is right only 54% of the time, which makes disagreement a strong review signal.
+- **Recalibration** (isotonic, fitted on the threshold set) brings Sol's ECE to 0.055 but still does not let it automate anything: its coarse confidences cannot be separated by a threshold.
+- **Cost model.** Across 27 scenarios (review cost, cost of a missed error, bad-claim share) Gemini has the lowest total in all 27, just ahead of Jev; Sol costs $500 to $3,500 more per 100k every time.
+
+![Auto-approval share at realistic bad-claim rates](docs/figures/f7_prevalence.png)
 
 ## Install
 
+Requires Python 3.13 and [uv](https://docs.astral.sh/uv/). All dependencies are pinned in `uv.lock`.
+
 ```bash
-uv sync --frozen --extra data --extra dev     # Python 3.13, deps pinned in uv.lock
-uv run pytest -m "not slow"                    # unit + harness tests, no paid calls (~10 min)
-uv run pytest -m slow                          # full 19,280-job dry run against the mock (~12 min)
+git clone https://github.com/hbhaq/grounding-decision-probe
+cd grounding-decision-probe
+uv sync --frozen --extra data --extra dev
+uv run pytest -m "not slow"     # unit + harness tests against a local mock vendor, no paid calls (~10 min)
+uv run pytest -m slow           # full dry run of every job against the mock (~12 min)
 ```
 
-## Running the probe (order of the manual's checklist, Section 37)
+## Reproduce the analysis from the committed results (no API keys)
 
-1. **Keys and environment.** Copy `deploy/env.example` to `/etc/grounding-probe/env`. Set the three keys, `HF_TOKEN`, `PROBE_ALERT_WEBHOOK` and `PROBE_OPERATOR`. Set `dataset.revision` in `probe.yaml` to the Hugging Face commit, and `backup.sync_command` to your bucket. Then run `probe doctor`.
-2. **Sample (Day 0, no spend).** `probe sample` downloads both splits at the pinned revision, applies eligibility, counts tokens (cached per document hash), and writes the frozen, read-only manifest under `data/sample/`. Running it again is a no-op.
-3. **Spend gate (Day 0).** `probe plan --dry-run` prints the jobs per phase and system, the expected cache hits, and the projected spend against each cap. It exits 5 if the projection is over a cap.
-4. **Harness tests (Day 1).** `uv run pytest`.
-5. **Smoke test (Day 1, about 100 paid calls).** `probe plan --kind smoke` creates a smoke run, then `probe run --run-id <smoke run>`. Check by hand with `probe show`, `probe replay --offline` and `probe trace`, and look at the returned model IDs. If a vendor returns a dated snapshot, set `systems.X.model_returned` before the main run. Smoke answers go to the cache's `debug` namespace and never feed a results run.
-6. **Main run (Day 2).** `probe plan` creates a run ID. Then `systemctl enable --now probe-runner@<run> probe-check@<run>.timer probe-backup@<run>.timer`. Watch with `probe status --run-id <run> --watch`.
-7. **During the run.** Use `probe pause` / `probe resume --system C,D,E --why ...`. If a key runs out, follow the quota runbook in manual 17.4: top up, update `key_alias` in `probe.yaml` (allowed mid-run and logged), then `probe resume`. For any stall, restart the runner; nothing is lost and nothing is paid twice.
-8. **End.** Run `probe verify`, then `probe reconcile --vendor-billed typesafe=.. google=.. openai=..`. Then run `probe pipeline` (export, score, report and provenance; each stage is skipped if its inputs are unchanged). Finish with `probe backup --final`.
+`results/main-20261210/results.csv` holds every answer from the run (claim ID, part, gold label, system, p(supported), latency, tokens, cost) and no benchmark text. The exploratory analyses re-run from it directly:
 
-All commands take `--config probe.yaml` (default) and follow manual 14.5. `probe run` is always safe to run again.
+```bash
+uv run python results/main-20261210/analysis/slip.py      # automation at 2/5/10/15% slip
+uv run python results/main-20261210/analysis/whatif.py    # rewrites analysis/whatif.json (byte-identical to the committed one)
+```
 
-## How the spec's run properties are implemented
+## Run the probe yourself
 
-| Requirement | Where |
+A full re-run costs about $11 at December 2026 prices and is capped at $30 by the spend ledger.
+
+**1. Credentials.** The harness reads keys from the environment and never prints them. Copy [deploy/env.example](deploy/env.example) to `.env` (git-ignored) or to `/etc/grounding-probe/env` for the systemd setup, and fill in:
+
+| Variable | For |
 |---|---|
-| Per-call checkpointing: lease → send → archive (fsync, rename, read-only) → commit; WAL + synchronous=FULL | `runner/engine.py` `one_attempt`, `finish` |
-| Crash recovery: archived-but-uncommitted responses are committed; in-flight ones become `orphaned` and are counted as unconfirmed spend | `Runner.recover` |
-| File lock on the run directory; drift guard (requests, prompts, experiment config, manifest) | `acquire_lock`, `check_drift` |
-| Retries 1/4/16 s ±20%, Retry-After ≤120 s, 3 cycles of 10 min; circuit breaker; quota/auth/model-change/budget pauses | `finish`, `lease`, `pause` |
-| Global spend ledger (all runs count against the caps), gate before every live call, projection every 200 jobs, alerts at 50/80/95/100% | `runner/ledger.py`, `after_settle`, `project` |
-| Response cache: index over the archive; replicate tags; refuses on hash/model/endpoint/parser mismatch; stale hits reused and flagged | `cache/`, `try_cache` |
-| Logs, OpenTelemetry-shaped spans, 60 s metrics, 30 s progress lines, webhook alerts with a 15-min dedupe, stall detection with stack dump, SIGUSR1 dump | `runner/obs.py`, `monitor`, `dump_state` |
-| Run manifest (read-only), hash-chained `calls.jsonl` anchored at the manifest hash, deviations.md, provenance.json, `probe verify` | `runner/plan.py`, `ops.py` |
-| Offline re-parse with parser versions kept side by side; byte-identical `results.csv` | `ops.reparse`, `ops.export` |
+| `JEV_API_KEY` | System A (TypeSafe AI) |
+| `GEMINI_API_KEY` | System B (Google) |
+| `OPENAI_API_KEY` | Systems C and E |
+| `OPENAI_API_KEY_2` | Optional fallback used automatically if the first OpenAI key runs out of quota |
+| `HF_TOKEN` | Downloading LLM-AggreFact (a gated dataset; accept its terms on Hugging Face first) |
+| `PROBE_ALERT_WEBHOOK`, `PROBE_OPERATOR` | Optional: alert webhook and operator name for the run manifest |
 
-## Data and licensing
+```bash
+set -a; source .env; set +a
+uv run probe doctor             # checks keys are present, config, dataset revision
+```
 
-LLM-AggreFact is CC BY-ND 4.0 and for evaluation only. `data/`, `runs/`, `cache/` and the archive hold benchmark text, so they are git-ignored and must stay in internal storage. Worked examples in public write-ups use short excerpts only.
+**2. Sample (no spend).** Downloads LLM-AggreFact at the pinned revision, applies eligibility, counts tokens and writes the frozen manifest to `data/sample/`. Running it again is a no-op. Check the result against [sample/SHA256SUMS](sample/SHA256SUMS).
 
-## Reused code and licences
+```bash
+uv run probe sample
+uv run probe plan --dry-run     # projected spend per system against the caps; exits 5 if over
+```
 
-httpx (BSD-3), PyYAML (MIT), numpy (BSD-3), scipy (BSD-3), scikit-learn (BSD-3), matplotlib (PSF-based), tiktoken (MIT), uvicorn (BSD-3), Hugging Face `datasets` (Apache-2.0). Why each component was reused, adapted or built is recorded in [docs/reuse-decisions.md](docs/reuse-decisions.md).
+**3. Smoke test (about 100 paid calls, a few cents).** Confirms the APIs, model IDs and parsers before spending real money.
 
-## Before the first paid call
+```bash
+uv run probe plan --kind smoke                  # prints the smoke run ID
+uv run probe run --run-id <smoke-run>
+uv run probe status --run-id <smoke-run>
+uv run probe show <job-id> --run-id <smoke-run>   # inspect one answer; also `probe replay`, `probe trace`
+```
 
-[docs/spec-notes.md](docs/spec-notes.md) lists what the code assumes about each vendor API (from public docs as of 9 Dec 2026), where the two specs differ, and what the Day 1 smoke test must confirm.
+**4. Main run.** Resumable after any crash or quota stop, and never pays for the same request twice (response cache keyed on request hashes).
+
+```bash
+uv run probe plan                               # prints the run ID
+uv run probe run --run-id <run>                 # safe to re-run at any time
+uv run probe status --run-id <run> --watch
+```
+
+For unattended runs on a VM, use the systemd units in [deploy/](deploy/): `systemctl enable --now probe-runner@<run> probe-check@<run>.timer probe-backup@<run>.timer`. Pause and resume with `probe pause --run-id <run> --system E` and `probe resume --run-id <run> --system E --why ...`.
+
+**5. Score offline.** Everything after the run uses stored data only.
+
+```bash
+uv run probe verify --run-id <run>              # hash chain and archive checks
+uv run probe pipeline --run-id <run>            # export -> score -> report -> provenance, each skipped if unchanged
+```
+
+Outputs land in `runs/<run>/`: `results.csv`, `scores/`, `report/` (summary table and charts), `deviations.md` and `provenance.json`. All commands accept `--config probe.yaml`.
+
+## Repository layout
+
+```
+probe/
+  sampler/       fetch -> eligibility -> tokenize -> sample (seed 20261204)
+  adapters/      one per system: build request, send, return raw exchange
+  parsers/       raw response -> p_supported, tokens, model ID (versioned, offline)
+  cache/         response cache over the raw archive
+  runner/        plan, scheduler, retries, circuit breaker, spend ledger, logs, alerts
+  scorer/        metrics, bootstrap CIs, hypotheses H1 to H4, cost model, decision rule
+  report/        summary table and charts
+  mock_vendor/   imitates all vendor APIs and injects faults (used by the tests)
+  ops.py         status, show, trace, replay, reparse, export, verify, reconcile, backup, provenance
+probe.yaml       config: models, endpoints, caps, retry policy, phases, thresholds, cost model
+prompts.yaml     every prompt string (versioned)
+prices/          frozen price table read 9 Dec 2026 from vendor pages
+sample/          sampled IDs, labels and hashes (no benchmark text)
+results/main-20261210/
+  results.csv    every answer of the run (19,200 rows, no benchmark text)
+  scores/        per-system scores and scores.json (all metrics, CIs, hypotheses)
+  analysis/      exploratory what-if scripts and their output
+  deviations.md, provenance.json
+docs/
+  report/        the full probe report (PDF)
+  figures/       charts used in this README and the report
+  deviations.md  protocol changes made before the main run
+  spec-notes.md  vendor API assumptions and smoke-test findings
+  harness.md     how checkpointing, retries, the spend ledger and auditing are implemented
+  reuse-decisions.md
+deploy/          systemd units and the env template
+tests/           unit and harness tests (mock vendor only, no paid calls)
+```
+
+Results were produced at commit `9a2c158`. The provenance chain in [provenance.json](results/main-20261210/provenance.json) links every result row to its archived raw response, request hash, sample-manifest row and dataset revision. The raw response archive itself is not published because it contains benchmark text.
+
+## Deviations
+
+All approved by the probe owner and logged before or during the run ([docs/deviations.md](docs/deviations.md), [run log](results/main-20261210/deviations.md)):
+
+1. **System D dropped** after the smoke test (Luna rejects one-token answers and returns only the chosen token's log-probability). H2 is not tested.
+2. **Sol's output capped at 128 tokens** (from 512) so the pre-run spend reservation fit the OpenAI cap. One answer of 4,820 hit the cap; it was rerun and finished in 91 tokens.
+3. **Gemini refused one news article** (AggreFact-CNN test 299) on content-policy grounds on every retry. It is scored as a wrong answer and left out of the probability-based metrics.
+4. The first OpenAI key ran out of quota mid-run and the harness switched to the fallback key automatically; no call was lost.
+
+## Limitations
+
+- **One benchmark, one task.** LLM-AggreFact is English and mostly news, Wikipedia and web text. Expert-domain answers (ExpertQA) were the weakest part for every system, at 57 to 59%.
+- **The automation targets are proposals.** The 2% slip and 95% block targets and the cost parameters ($0.25 per review, $5 per missed error, 20% bad claims) were fixed before the run; the "no system recommended" outcome depends on them.
+- **The balanced mix understates automation.** Real traffic usually has far fewer bad claims than 48%; the re-weighted what-ifs choose pass lines in-sample and need confirming on real data.
+- **Some errors are label ambiguity.** Several claims that all four systems confidently called supported look supported on reading; this caps achievable accuracy near 79%.
+- **One elicitation method for Sol.** Sampling several answers or other methods might calibrate a chat model better, at higher cost.
+- **Integration effort was not scored** ([integration_log.yaml](integration_log.yaml) is empty).
+- **Point-in-time.** Models and prices are as of 9 and 10 December 2026; vendors update models without notice. The whole probe re-runs for about $11.
+
+## Data licence and what is not in this repository
+
+LLM-AggreFact is licensed **CC BY-ND 4.0** and is used here for evaluation only. No benchmark documents or claims are committed: `data/`, `runs/`, `cache/` and the raw archive are git-ignored, and `sample/` and `results/` contain only IDs, labels, hashes and model outputs. The report quotes a few short, credited excerpts. To get the text, run `probe sample` with your own Hugging Face token.
+
+No API keys or tokens are stored in the repository; the harness only reads them from the environment.
+
+## Licence
+
+Code is released under the [MIT licence](LICENSE). Results, figures and the report (`results/`, `docs/report/`, `docs/figures/`) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). LLM-AggreFact keeps its own CC BY-ND 4.0 licence.
+
+## Credit and citation
+
+Probe designed and run by Genie, Emumba's GenAI R&D group.
+
+Benchmark: Liyan Tang, Philippe Laban and Greg Durrett, *MiniCheck: Efficient Fact-Checking of LLMs on Grounding Documents*, EMNLP 2024, and the authors of its 11 source datasets.
+
+```bibtex
+@misc{grounding-decision-probe-2026,
+  title  = {Grounding Checks with Decision Models: Jev, Gemini Decision and OpenAI Decisions vs GPT-6.1 Sol},
+  author = {{Genie, Emumba}},
+  year   = {2026},
+  note   = {Probe run main-20261210},
+  url    = {https://github.com/hbhaq/grounding-decision-probe}
+}
+
+@inproceedings{tang-etal-2024-minicheck,
+  title     = {MiniCheck: Efficient Fact-Checking of LLMs on Grounding Documents},
+  author    = {Tang, Liyan and Laban, Philippe and Durrett, Greg},
+  booktitle = {Proceedings of EMNLP 2024},
+  year      = {2024}
+}
+```
+
+Third-party code: httpx (BSD-3), PyYAML (MIT), numpy (BSD-3), scipy (BSD-3), scikit-learn (BSD-3), matplotlib (PSF-based), tiktoken (MIT), uvicorn (BSD-3), Hugging Face `datasets` (Apache-2.0). Why each was reused is in [docs/reuse-decisions.md](docs/reuse-decisions.md).
