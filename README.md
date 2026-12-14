@@ -14,7 +14,7 @@ The full write-up is in [docs/report/grounding-checks-report.pdf](docs/report/gr
 - **Nothing can approve claims unattended at a 2% error target on this benchmark.** Jev and Gemini can auto-reject about 1 claim in 10 at about 93% precision; Sol and OpenAI Decisions cannot settle any.
 - **The traffic matters more than the model** (exploratory). At a realistic 20% share of bad claims, Jev and Gemini could auto-approve about 19% of claims at 2% error; at 10%, more than half.
 
-**Recommendation:** use Jev or Gemini as the grounding check, or run both and send their disagreements to review. Measure your deployment's real share of unsupported claims before setting automation targets.
+**Recommendation:** use Jev or Gemini as the grounding check. Running both and reviewing their disagreements sends 10% of claims to a person but catches only about a quarter of either model's mistakes, because the two mostly fail on the same claims (15% of claims are wrong for both). Measure your deployment's real share of unsupported claims before setting automation targets.
 
 ## Systems compared
 
@@ -84,8 +84,9 @@ The pre-registered decision rule requires a usable pass line, so it **recommends
 These re-score the saved answers offline at no cost. Treat them as guidance, not headline results.
 
 - **Looser error targets.** At 5% allowed slip Jev settles 13% and Gemini 15% of claims; at 10%, 30% and 26%. Sol and OpenAI Decisions settle nothing until 15%.
-- **Realistic bad-claim rates.** Re-weighting the test answers to 20% unsupported lets Jev and Gemini auto-approve about 19% at 2% error; at 10%, every system clears 50%. Pass lines here are chosen in-sample, so this is optimistic.
-- **Combining models.** Averaging Jev and Gemini gives 78.8% accuracy and ECE 0.029 for about $15 per 100k. When they disagree (10% of claims) Jev is right only 54% of the time, which makes disagreement a strong review signal.
+- **Realistic bad-claim rates.** Re-weighting the test answers to 20% unsupported lets Jev and Gemini auto-approve about 19% at about 2% error; at 10%, every system clears 50%. Pass lines are chosen on the threshold set re-weighted to each mix; the mixes are simulated, so confirm on real traffic.
+- **Combining models.** Averaging Jev and Gemini gives 78.8% accuracy and ECE 0.029 for about $15 per 100k. When they disagree (10% of claims) Jev is right only 54% of the time, so disagreement is a useful review signal, but a limited one: the two mostly make the same mistakes.
+- **Error overlap.** Of Jev's 594 wrong answers, Gemini also gets 458 wrong (77%; 74% of Gemini's 619), and their probabilities correlate at 0.92. 15% of claims are wrong for both with no disagreement to flag them, so reviewing disagreements catches 136 of Jev's errors (about a quarter). Other pairings are no more independent: Jev with Sol shares 77% of errors, Gemini with Sol 69 to 70%, and the least overlapping pair (OpenAI Decisions with Sol) 56 to 63%. A second model is a cheap review filter, not an independent check.
 - **Recalibration** (isotonic, fitted on the threshold set) brings Sol's ECE to 0.055 but still does not let it automate anything: its coarse confidences cannot be separated by a threshold.
 - **Cost model.** Across 27 scenarios (review cost, cost of a missed error, bad-claim share) Gemini has the lowest total in all 27, just ahead of Jev; Sol costs $500 to $3,500 more per 100k every time.
 
@@ -110,6 +111,7 @@ uv run pytest -m slow           # full dry run of every job against the mock (~1
 ```bash
 uv run python results/main-20261210/analysis/slip.py      # automation at 2/5/10/15% slip
 uv run python results/main-20261210/analysis/whatif.py    # rewrites analysis/whatif.json (byte-identical to the committed one)
+uv run python results/main-20261210/analysis/error_overlap.py  # which mistakes the systems share; writes analysis/error_overlap.json
 ```
 
 ## Run the probe yourself
